@@ -13,7 +13,8 @@ export type BodyModel = {
   depth: THREE.MeshBasicMaterial;
   state: Uint8Array;
   stateTex: THREE.DataTexture;
-  muscleAt: (faceIndex: number) => Muscle | null;
+  /** Primeiro músculo atingido pelo raio, já no espaço do corpo. */
+  pick: (ray: THREE.Ray) => { muscle: Muscle; point: THREE.Vector3 } | null;
   boxOf: (spot: SpotKey) => THREE.Box3;
 };
 
@@ -86,10 +87,18 @@ async function build(): Promise<BodyModel> {
 
   return {
     geometry, muscles, material, depth, state, stateTex,
-    muscleAt(face) {
-      let a = 0, b = muscles.length - 1;
-      while (a <= b) { const m = (a + b) >> 1; if (face < muscles[m].start) b = m - 1; else if (face >= muscles[m].end) a = m + 1; else return muscles[m]; }
-      return null;
+    // Descarta pela caixa de cada músculo antes de testar triângulos: são poucos, em vez dos 92 mil.
+    pick(ray) {
+      const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), q = new THREE.Vector3();
+      let best: { muscle: Muscle; point: THREE.Vector3 } | null = null, near = Infinity;
+      for (const m of muscles) {
+        if (!ray.intersectsBox(m.box)) continue;
+        for (let i = m.start * 3; i < m.end * 3; i += 3) {
+          if (!ray.intersectTriangle(a.fromArray(pos, index[i] * 3), b.fromArray(pos, index[i + 1] * 3), c.fromArray(pos, index[i + 2] * 3), true, q)) continue;
+          const d = q.distanceToSquared(ray.origin); if (d < near) { near = d; best = { muscle: m, point: q.clone() }; }
+        }
+      }
+      return best;
     },
     boxOf(spot) {
       const box = new THREE.Box3();
@@ -121,8 +130,10 @@ export function paint(model: BodyModel, p: Paint) {
   model.stateTex.needsUpdate = true;
 }
 
-/** Miniaturas da lista, tiradas do próprio modelo. */
+let thumbs: Partial<Record<RegionKey, string>> | null = null;
+/** Miniaturas da lista, tiradas do próprio modelo uma vez só. */
 export function renderThumbs(gl: THREE.WebGLRenderer, model: BodyModel, regions: { key: RegionKey; yaw: number; midline: boolean }[], size = 96): Partial<Record<RegionKey, string>> {
+  if (thumbs) return thumbs;
   const out: Partial<Record<RegionKey, string>> = {};
   const scene = new THREE.Scene(), g = new THREE.Group();
   const a = new THREE.Mesh(model.geometry, model.depth), b = new THREE.Mesh(model.geometry, model.material);
@@ -150,5 +161,5 @@ export function renderThumbs(gl: THREE.WebGLRenderer, model: BodyModel, regions:
     ctx.putImageData(img, 0, 0); out[r.key] = cv.toDataURL('image/webp', .85);
   }
   gl.setRenderTarget(old); gl.setClearColor(oldClear, oldAlpha); rt.dispose(); model.material.uniforms.uThumb.value = 0;
-  return out;
+  return (thumbs = out);
 }
