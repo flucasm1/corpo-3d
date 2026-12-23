@@ -20,7 +20,7 @@ Copie `src/` para o projeto e `public/3d/` para a pasta pública, de modo que os
   <BodyCanvas spots={[{ spot: 'quadriceps_d', color: '#FF3B3B', active: true }]} mark={null}
     tool="selecionar" layer="musculos" spinning={false}
     onPick={(p) => console.log(p.spot, p.muscle)}
-    onSpinEnd={() => {}} onYaw={() => {}} onThumbs={() => {}} onReady={() => {}} onError={() => {}} />
+    onSpinEnd={() => {}} onReady={() => {}} onError={() => {}} />
 </div>
 ```
 
