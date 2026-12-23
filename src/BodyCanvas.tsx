@@ -19,6 +19,8 @@ export type BodyProps = {
   spots: { spot: SpotKey; color: string; active: boolean }[];
   mark: { point: [number, number, number]; color: string } | null;
   tool: Tool; layer: 'musculos' | 'articulacoes'; spinning: boolean;
+  /** Roda do mouse dá zoom (padrão). Desligue em páginas longas, para a roda rolar a página. */
+  wheel?: boolean;
   onPick: (p: Pick) => void; onSpinEnd: () => void; onYaw: (deg: number) => void;
   onThumbs: (t: Partial<Record<RegionKey, string>>) => void; onReady: () => void; onError: () => void;
 };
@@ -177,7 +179,7 @@ export const BodyCanvas = forwardRef<BodyHandle, BodyProps>(function BodyCanvas(
     const h = hit(e.clientX, e.clientY); if (h) { if (live.current.spinning) live.current.onSpinEnd(); live.current.onPick({ spot: h.spot, muscle: h.m.name, point: h.point }); }
   };
   useEffect(() => {
-    const el = box.current; if (!el) return;
+    const el = box.current; if (!el || props.wheel === false) return;
     const wheel = (e: WheelEvent) => { e.preventDefault(); zoomBy(Math.exp(-clamp(e.deltaY, -120, 120) * .0016)); };
     el.addEventListener('wheel', wheel, { passive: false }); return () => el.removeEventListener('wheel', wheel);
   });
