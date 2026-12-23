@@ -1,0 +1,9 @@
+{
+  "name": "corpo-3d",
+  "version": "1.0.0",
+  "private": true,
+  "license": "CC-BY-SA-4.0",
+  "scripts": { "check": "tsc --noEmit" },
+  "dependencies": { "@react-three/fiber": "9.8.2", "react": "^19.3.0", "react-dom": "^19.3.0", "three": "0.188.0" },
+  "devDependencies": { "@types/react": "^19", "@types/three": "0.188.0", "typescript": "5.9.3" }
+}

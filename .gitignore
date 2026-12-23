@@ -1,0 +1,9 @@
+node_modules/
+pipeline/baixado/
+pipeline/*.json
+!pipeline/package.json
+!pipeline/nomes.json
+pipeline/*.bin
+pipeline/*.png
+pipeline/*.webp
+pipeline/*.glb

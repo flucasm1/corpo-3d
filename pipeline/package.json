@@ -1,0 +1,10 @@
+{
+  "private": true,
+  "type": "module",
+  "license": "CC-BY-SA-4.0",
+  "scripts": {
+    "importar": "node --max-old-space-size=8000 extrai.mjs && node pele.mjs && node --max-old-space-size=8000 casca.mjs",
+    "gerar": "node --max-old-space-size=8000 molda.mjs && node --max-old-space-size=8000 corpo.mjs && node --max-old-space-size=4000 assa.mjs && node --max-old-space-size=8000 mapas.mjs && node glb.mjs"
+  },
+  "dependencies": { "@gltf-transform/core": "^4.5.1", "@gltf-transform/extensions": "^4.5.1", "@gltf-transform/functions": "^4.5.1", "meshoptimizer": "^1.3.0", "sharp": "^0.35.6" }
+}
