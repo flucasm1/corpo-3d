@@ -16,7 +16,7 @@ void main(){
 export const bodyFragment = /* glsl */ `
 precision highp float;
 uniform sampler2D tNormal, tDetail, tId, tState;
-uniform mat3 uNormalMatrix; uniform float uTime, uThumb;
+uniform mat3 uNormalMatrix; uniform float uTime, uThumb, uSoft;
 uniform vec3 uMark; uniform vec3 uMarkColor; uniform float uMarkOn;
 varying vec2 vUv; varying vec3 vPos; varying vec3 vN; varying vec3 vView; varying float vSide;
 
@@ -41,7 +41,8 @@ void main(){
   float fib = smoothstep(.36, .80, d.g) * step(.02, d.g);
   float strand = smoothstep(.60, .92, d.g);
   float core = smoothstep(.74, .94, d.r), halo = d.r * d.r * d.r;
-  float rim = pow(1. - gv, 2.1), edge = pow(1. - gv, 5.5), mrim = pow(1. - nv, 2.6);
+  // Modo leve (uSoft): contorno mais largo e menos intenso; mais fino que um ponto da tela, ele sairia pontilhado.
+  float rim = pow(1. - gv, 2.1), edge = mix(pow(1. - gv, 5.5), .34 * pow(1. - gv, 2.4), uSoft), mrim = pow(1. - nv, 2.6);
 
   vec3 deep = vec3(.0008, .0075, .021), mid = vec3(.0045, .195, .46), cyan = vec3(.065, .72, 1.);
   vec3 blue = mix(deep, mid, body);
@@ -75,8 +76,8 @@ void main(){
     col = mix(col, vec3(1., .97, .92), dot_);
   }
   col = min(col, vec3(1.)); // sem estourar: é o que deixa o contorno liso no antialiasing
-  // Transparência controlada: o miolo deixa passar um pouco do fundo, a borda é sólida.
-  gl_FragColor = vec4(col, mix(.90, 1., clamp(rim + core + pain.a, 0., 1.)));
+  // O miolo leva um pouco da cor do fundo, como se fosse translúcido; opaco de verdade, o corpo é desenhado uma vez só.
+  gl_FragColor = vec4(mix(vec3(.0012, .0085, .019), col, mix(.90, 1., clamp(rim + core + pain.a, 0., 1.))), 1.);
 }`;
 
 export const floorVertex = /* glsl */ `
@@ -106,3 +107,17 @@ void main(){
   gl_FragColor = vec4(c, 1.);
 }`;
 export const skyVertex = /* glsl */ `varying vec2 vP; void main(){ vP = position.xy; gl_Position = vec4(position.xy, 1., 1.); }`;
+
+/** Saída do modo leve: converte a cor e alisa o serrilhado na mesma passada, com quatro leituras entre pontos vizinhos. */
+export const softOutput = {
+  name: 'SaidaSuave', uniforms: { tDiffuse: { value: null } },
+  vertexShader: /* glsl */ `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 1., 1.); }`,
+  fragmentShader: /* glsl */ `
+precision highp float; varying vec2 vUv; uniform sampler2D tDiffuse;
+vec3 at(vec2 p){ return min(texture2D(tDiffuse, vUv + p).rgb, vec3(1.)); }
+void main(){
+  vec2 q = .5 / vec2(textureSize(tDiffuse, 0));
+  vec3 c = (at(vec2(q.x, q.y)) + at(vec2(-q.x, q.y)) + at(vec2(q.x, -q.y)) + at(vec2(-q.x, -q.y))) * .25;
+  gl_FragColor = vec4(mix(c * 12.92, 1.055 * pow(c, vec3(1. / 2.4)) - .055, step(.0031308, c)), 1.);
+}`,
+};

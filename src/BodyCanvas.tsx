@@ -6,10 +6,11 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { REGIONS, regionOf, parseSpot, type RegionKey, type SpotKey } from './regions';
 import { loadBody, paint, renderThumbs, type BodyModel } from './model';
-import { floorFragment, floorVertex, skyFragment, skyVertex } from './shaders';
+import { floorFragment, floorVertex, skyFragment, skyVertex, softOutput } from './shaders';
 
 export type Tool = 'selecionar' | 'girar' | 'zoom';
 export type Pick = { spot: SpotKey; muscle: string; point: [number, number, number] };
@@ -33,8 +34,23 @@ const FOV = 19, MIN = 1, MAX = 5, H = 1.71;
 const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
 const layerOf = (r: RegionKey) => regionOf(r).layer;
 
+/**
+ * Níveis de qualidade durante o movimento; parado, o corpo é sempre desenhado no nível 0.
+ * samples 4 = bordas lisas de verdade (é o que mais pesa); 0 = suavização simples no fim.
+ * ratio = pontos por pixel da página (0 = o máximo da tela); glow = tamanho do cálculo do brilho.
+ */
+const LEVELS = [{ samples: 4, ratio: 0, glow: 1 }, { samples: 4, ratio: 1, glow: .75 }, { samples: 0, ratio: 1, glow: .5 }, { samples: 0, ratio: .75, glow: .5 }];
+/** Vale para a visita inteira, para não reaprender a cada tela. */
+const quality = { level: -1, locked: false, dpr: 0 };
+function startLevel(gl: THREE.WebGLRenderer) {
+  const g = gl.getContext(), info = g.getExtension('WEBGL_debug_renderer_info');
+  const name = info ? String(g.getParameter(info.UNMASKED_RENDERER_WEBGL)) : '';
+  if (/swiftshader|llvmpipe|basic render/i.test(name)) { quality.dpr = 1; return 2; } // navegador sem placa de vídeo: o processador desenha tudo
+  return matchMedia('(pointer: coarse)').matches ? 1 : 0;
+}
+
 /** Alvo e posição atual da câmera; muda fora do React para não redesenhar a página a cada quadro. */
-type Rig = { yaw: number; yawT: number; zoom: number; zoomT: number; x: number; xT: number; y: number; yT: number; vel: number; held: boolean };
+type Rig = { yaw: number; yawT: number; zoom: number; zoomT: number; x: number; xT: number; y: number; yT: number; vel: number; held: boolean; spin: boolean };
 
 function Scene({ model, props, rig, hover }: { model: BodyModel; props: BodyProps; rig: Rig; hover: React.RefObject<THREE.Mesh | null> }) {
   const { gl, scene, camera, size, invalidate, viewport } = useThree();
@@ -42,33 +58,48 @@ function Scene({ model, props, rig, hover }: { model: BodyModel; props: BodyProp
   const live = useRef(props); live.current = props;
 
   // Bloom seletivo: só o que o shader emite acima do limiar (contorno, linhas, dor, plataforma) espalha luz.
+  // Um desenho pronto por nível usado: trocar de um para o outro não realoca memória no meio do giro.
   const fx = useMemo(() => {
-    const rt = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 });
-    const c = new EffectComposer(gl, rt);
-    const bloom = new UnrealBloomPass(new THREE.Vector2(4, 4), .55, .74, .42);
-    c.addPass(new RenderPass(scene, camera)); c.addPass(bloom); c.addPass(new OutputPass());
-    return { c, bloom };
+    const pipes: { c: EffectComposer; bloom: UnrealBloomPass; ratio: number }[] = [];
+    const now = { w: 1, h: 1, dpr: 1 };
+    const fit = (p: (typeof pipes)[number]) => { p.c.setPixelRatio(p.ratio || now.dpr); p.c.setSize(now.w, now.h); };
+    const at = (level: number) => {
+      if (pipes[level]) return pipes[level].c;
+      const { samples, ratio, glow } = LEVELS[level];
+      const c = new EffectComposer(gl, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples }));
+      const bloom = new UnrealBloomPass(new THREE.Vector2(4, 4), .55, .74, .42), resize = bloom.setSize.bind(bloom);
+      bloom.setSize = (w, h) => resize(w * glow, h * glow);
+      c.addPass(new RenderPass(scene, camera)); c.addPass(bloom); c.addPass(samples ? new OutputPass() : new ShaderPass(softOutput));
+      fit(pipes[level] = { c, bloom, ratio });
+      return c;
+    };
+    if (quality.level < 0) quality.level = startLevel(gl);
+    return {
+      at,
+      resize(w: number, h: number, dpr: number) { Object.assign(now, { w, h, dpr }); pipes.forEach(fit); },
+      dispose() { pipes.forEach((p) => { p.bloom.dispose(); p.c.dispose(); }); pipes.length = 0; },
+    };
   }, [gl, scene, camera]);
-  useEffect(() => () => { fx.bloom.dispose(); fx.c.dispose(); }, [fx]);
-  // Resolução durante o movimento: baixa sozinha em aparelho lento e volta à máxima quando o corpo para.
-  const q = useRef({ now: 1, move: matchMedia('(pointer: coarse)').matches ? .8 : 1, moving: false, sum: 0, n: 0, before: 0, locked: false, rest: 0 });
-  const scale = (v: number) => { if (q.current.now !== v) { q.current.now = v; fx.c.setPixelRatio(viewport.dpr * v); } };
-  useEffect(() => { fx.c.setPixelRatio(viewport.dpr * q.current.now); fx.c.setSize(size.width, size.height); invalidate(); }, [fx, size, viewport.dpr, invalidate]);
-  useEffect(() => { const s = q.current; return () => clearTimeout(s.rest); }, []);
+  useEffect(() => () => fx.dispose(), [fx]);
+  useEffect(() => { fx.resize(size.width, size.height, viewport.dpr); invalidate(); }, [fx, size, viewport.dpr, invalidate]);
+
+  const pace = useRef({ moving: false, sharp: true, ms: [] as number[], before: 0, rest: 0 });
+  useEffect(() => { const s = pace.current; return () => clearTimeout(s.rest); }, []);
+  /** Mede o ritmo pela mediana de poucos quadros: um tranco isolado (abertura da tela, por exemplo) não conta. */
   const adapt = (ms: number) => {
-    const s = q.current; if (s.locked || ms > 250) return; // acima disso a aba estava parada
-    s.sum += ms; if (++s.n < 14) return;
-    const avg = s.sum / s.n; s.sum = s.n = 0;
-    // Baixou e não adiantou (tela travada em 30 fps, por exemplo): volta e não mexe mais.
-    if (s.before && avg > s.before * .92) { s.move = Math.min(1, s.move / .78); s.locked = true; return; }
-    if (avg > 21 && s.move > .5) { s.before = avg; s.move = Math.max(.5, s.move * .78); } else s.before = 0;
+    const s = pace.current; if (quality.locked || document.hidden) { s.ms.length = 0; return; }
+    s.ms.push(ms); if (s.ms.length < 7) return;
+    const mid = s.ms.sort((a, b) => a - b)[3]; s.ms.length = 0;
+    // Baixou e não adiantou (tela travada em 30 quadros, por exemplo): volta um nível e não mexe mais.
+    if (s.before && mid > s.before * .85) { quality.level--; quality.locked = true; return; }
+    if (mid > 24 && quality.level < LEVELS.length - 1) { s.before = mid; quality.level++; } else s.before = 0;
   };
 
   useFrame((s, dtRaw) => {
-    if (q.current.moving) adapt(dtRaw * 1000);
+    const p = pace.current; if (p.moving) adapt(dtRaw * 1000);
     // Com o dedo na tela o corpo acompanha na hora; a suavização fica para botões e zoom.
     const dt = Math.min(dtRaw, .12), k = 1 - Math.exp(-dt * (rig.held ? 60 : 9));
-    if (live.current.spinning) { rig.yawT += dt * 42; rig.vel = 0; }
+    if (rig.spin) { rig.yawT += dt * 42; rig.vel = 0; }
     else if (Math.abs(rig.vel) > 2) { rig.yawT += rig.vel * dt; rig.vel *= Math.exp(-dt * 4.2); }
     rig.yaw += (rig.yawT - rig.yaw) * k; rig.zoom += (rig.zoomT - rig.zoom) * k; rig.x += (rig.xT - rig.x) * k; rig.y += (rig.yT - rig.y) * k;
 
@@ -84,11 +115,12 @@ function Scene({ model, props, rig, hover }: { model: BodyModel; props: BodyProp
     model.material.uniforms.uTime.value = s.clock.elapsedTime; if (floorMat.current) floorMat.current.uniforms.uTime.value = s.clock.elapsedTime;
     const v = ([0, 90, 180, 270] as const).find((d) => Math.abs((((rig.yaw - d + 180) % 360) + 360) % 360 - 180) < 30) ?? null;
     if (v !== view.current) { view.current = v; live.current.onView?.(v); }
-    const moving = live.current.spinning || Math.abs(rig.vel) > 2 || Math.abs(rig.yawT - rig.yaw) > .05 || Math.abs(rig.zoomT - rig.zoom) > .001 || Math.abs(rig.yT - rig.y) + Math.abs(rig.xT - rig.x) > .0004;
-    if (moving) { clearTimeout(q.current.rest); q.current.rest = 0; scale(q.current.move); }
-    else if (q.current.now < 1 && !q.current.rest) q.current.rest = window.setTimeout(() => { q.current.rest = 0; if (!rig.held) scale(1); s.invalidate(); }, 160);
-    q.current.moving = moving;
-    fx.c.render(dt);
+    const moving = rig.spin || Math.abs(rig.vel) > 2 || Math.abs(rig.yawT - rig.yaw) > .05 || Math.abs(rig.zoomT - rig.zoom) > .001 || Math.abs(rig.yT - rig.y) + Math.abs(rig.xT - rig.x) > .0004;
+    if (moving) { clearTimeout(p.rest); p.rest = 0; p.sharp = quality.level === 0; }
+    else if (!p.sharp && !p.rest) p.rest = window.setTimeout(() => { p.rest = 0; p.sharp = !rig.held; s.invalidate(); }, 200);
+    p.moving = moving;
+    const level = p.sharp ? 0 : quality.level; model.material.uniforms.uSoft.value = LEVELS[level].samples ? 0 : 1;
+    fx.at(level).render(dt);
     if (moving) s.invalidate();
   }, 1);
 
@@ -104,8 +136,7 @@ function Scene({ model, props, rig, hover }: { model: BodyModel; props: BodyProp
         <shaderMaterial ref={floorMat} vertexShader={floorVertex} fragmentShader={floorFragment} uniforms={floorU} transparent blending={THREE.AdditiveBlending} depthWrite={false} />
       </mesh>
       <group ref={turn}>
-        <mesh geometry={model.geometry} material={model.depth} renderOrder={0} />
-        <mesh ref={hover} geometry={model.geometry} material={model.material} renderOrder={1} />
+        <mesh ref={hover} geometry={model.geometry} material={model.material} />
       </group>
     </>
   );
@@ -115,8 +146,9 @@ export const BodyCanvas = forwardRef<BodyHandle, BodyProps>(function BodyCanvas(
   const [model, setModel] = useState<BodyModel | null>(null);
   const [tip, setTip] = useState<{ x: number; y: number; title: string; sub: string } | null>(null);
   const [over, setOver] = useState<SpotKey | null>(null);
+  const [dpr, setDpr] = useState<number | [number, number]>(() => quality.dpr || [1.5, 2]);
   const box = useRef<HTMLDivElement>(null), turning = useRef<THREE.Mesh>(null), three = useRef<{ gl: THREE.WebGLRenderer; camera: THREE.Camera; invalidate: () => void } | null>(null);
-  const [rig] = useState<Rig>(() => ({ yaw: 0, yawT: 0, zoom: 1, zoomT: 1, x: 0, xT: 0, y: .865, yT: .865, vel: 0, held: false }));
+  const [rig] = useState<Rig>(() => ({ yaw: 0, yawT: 0, zoom: 1, zoomT: 1, x: 0, xT: 0, y: .865, yT: .865, vel: 0, held: false, spin: false }));
   const live = useRef(props); live.current = props;
   const go = () => three.current?.invalidate();
 
@@ -133,7 +165,8 @@ export const BodyCanvas = forwardRef<BodyHandle, BodyProps>(function BodyCanvas(
     go();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [model, look, over, layer]);
-  useEffect(() => { if (spinning) go(); }, [spinning]);
+  // Direto no rig: pelas props da cena o aviso pode chegar depois do quadro, e em aparelho lento o giro nem começava.
+  useEffect(() => { rig.spin = spinning; if (spinning) go(); }, [spinning, rig]);
 
   const limit = () => { const f = 1 - 1 / rig.zoomT; rig.xT = clamp(rig.xT, -.34 * f, .34 * f); rig.yT = clamp(rig.yT, .865 - .86 * f, .865 + .86 * f); };
   // Sem zoom, arrastar na vertical rola a página no celular; com zoom, move o corpo.
@@ -214,8 +247,9 @@ export const BodyCanvas = forwardRef<BodyHandle, BodyProps>(function BodyCanvas(
     <div ref={box} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onPointerLeave={() => { setTip(null); setOver(null); }}
       className={`absolute inset-0 touch-pan-y select-none overflow-hidden ${over && props.tool === 'selecionar' ? 'cursor-pointer' : props.tool === 'zoom' ? 'cursor-zoom-in' : 'cursor-grab active:cursor-grabbing'}`}>
       {model && (
-        <Canvas frameloop="demand" dpr={[1.5, 2]} flat gl={{ antialias: false, powerPreference: 'high-performance' }} camera={{ fov: FOV, near: .1, far: 40, position: [0, 1.4, 6] }}
+        <Canvas frameloop="demand" dpr={dpr} flat gl={{ antialias: false, powerPreference: 'high-performance' }} camera={{ fov: FOV, near: .1, far: 40, position: [0, 1.4, 6] }}
           onCreated={(s) => {
+            if (quality.dpr) setDpr(quality.dpr);
             three.current = { gl: s.gl, camera: s.camera, invalidate: s.invalidate };
             live.current.onThumbs?.(renderThumbs(s.gl, model, (Object.keys(REGIONS) as RegionKey[]).map((key) => ({ key, yaw: regionOf(key).yaw, midline: !!regionOf(key).midline }))));
             const p = live.current; paint(model, { spots: new Map(p.spots.map((x) => [x.spot, { color: x.color, strength: x.active ? 1 : .93 }])), hover: null, layer: p.layer, layerOf });

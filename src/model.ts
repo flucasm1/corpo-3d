@@ -10,7 +10,6 @@ export type BodyModel = {
   geometry: THREE.BufferGeometry;
   muscles: Muscle[];
   material: THREE.ShaderMaterial;
-  depth: THREE.MeshBasicMaterial;
   state: Uint8Array;
   stateTex: THREE.DataTexture;
   /** Primeiro músculo atingido pelo raio, já no espaço do corpo. */
@@ -75,18 +74,16 @@ async function build(): Promise<BodyModel> {
   const stateTex = new THREE.DataTexture(state, 256, 2, THREE.RGBAFormat, THREE.UnsignedByteType);
   stateTex.magFilter = stateTex.minFilter = THREE.NearestFilter; stateTex.needsUpdate = true;
   const material = new THREE.ShaderMaterial({
-    vertexShader: bodyVertex, fragmentShader: bodyFragment, transparent: true, depthWrite: false, depthFunc: THREE.LessEqualDepth,
+    vertexShader: bodyVertex, fragmentShader: bodyFragment,
     uniforms: {
       tNormal: { value: tNormal }, tDetail: { value: tDetail }, tId: { value: tId }, tState: { value: stateTex },
-      uNormalMatrix: { value: new THREE.Matrix3() }, uTime: { value: 0 }, uThumb: { value: 0 },
+      uNormalMatrix: { value: new THREE.Matrix3() }, uTime: { value: 0 }, uThumb: { value: 0 }, uSoft: { value: 0 },
       uMark: { value: new THREE.Vector3() }, uMarkColor: { value: new THREE.Color() }, uMarkOn: { value: 0 },
     },
   });
-  // Grava só a profundidade antes: assim a transparência não deixa ver as costas através do peito.
-  const depth = new THREE.MeshBasicMaterial({ colorWrite: false });
 
   return {
-    geometry, muscles, material, depth, state, stateTex,
+    geometry, muscles, material, state, stateTex,
     // Descarta pela caixa de cada músculo antes de testar triângulos: são poucos, em vez dos 92 mil.
     pick(ray) {
       const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), q = new THREE.Vector3();
@@ -136,8 +133,7 @@ export function renderThumbs(gl: THREE.WebGLRenderer, model: BodyModel, regions:
   if (thumbs) return thumbs;
   const out: Partial<Record<RegionKey, string>> = {};
   const scene = new THREE.Scene(), g = new THREE.Group();
-  const a = new THREE.Mesh(model.geometry, model.depth), b = new THREE.Mesh(model.geometry, model.material);
-  a.renderOrder = 0; b.renderOrder = 1; g.add(a, b); scene.add(g);
+  g.add(new THREE.Mesh(model.geometry, model.material)); scene.add(g);
   const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, .1, 10), rt = new THREE.WebGLRenderTarget(size, size, { samples: 4 });
   const px = new Uint8Array(size * size * 4), cv = document.createElement('canvas'); cv.width = cv.height = size;
   const ctx = cv.getContext('2d')!, img = ctx.createImageData(size, size);
