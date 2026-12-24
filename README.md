@@ -1,6 +1,6 @@
-# Corpo 3D holográfico
+# Corpo 3D interativo
 
-Corpo humano em 3D para o navegador, com 136 músculos e regiões separados por lado, visual de holograma azul e seleção por toque. Feito com Three.js e React Three Fiber, a partir do modelo anatômico Z-Anatomy.
+Corpo humano em 3D para o navegador, com 136 músculos e regiões separados por lado, corpo grafite com contorno verde e seleção por toque. Feito com Three.js e React Three Fiber, a partir do modelo anatômico Z-Anatomy.
 
 Uso informativo: não serve para diagnóstico nem para fins clínicos.
 
@@ -18,11 +18,12 @@ Copie `src/` para o projeto e `public/3d/` para a pasta pública, de modo que os
 ```tsx
 <div style={{ position: 'relative', height: 640 }}>
   <BodyCanvas spots={[{ spot: 'quadriceps_d', color: '#FF3B3B', active: true }]} mark={null}
-    tool="selecionar" layer="musculos" spinning={false}
     onPick={(p) => console.log(p.spot, p.muscle)}
-    onSpinEnd={() => {}} onReady={() => {}} onError={() => {}} />
+    onReady={() => {}} onError={() => {}} />
 </div>
 ```
+
+Pela `ref`, `face(graus)` vira o corpo, `focus(região)` aproxima de uma região e `center()` volta ao corpo inteiro. As cores do corpo e do contorno ficam em `src/shaders.ts`.
 
 O componente só funciona no navegador. Em Next.js, carregue com `dynamic(..., { ssr: false })`. As chaves das regiões estão em `src/regions.ts`; o final `_e` é o lado esquerdo do corpo e `_d`, o direito.
 

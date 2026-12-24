@@ -77,7 +77,7 @@ async function build(): Promise<BodyModel> {
     vertexShader: bodyVertex, fragmentShader: bodyFragment,
     uniforms: {
       tNormal: { value: tNormal }, tDetail: { value: tDetail }, tId: { value: tId }, tState: { value: stateTex },
-      uNormalMatrix: { value: new THREE.Matrix3() }, uTime: { value: 0 }, uThumb: { value: 0 }, uSoft: { value: 0 },
+      uNormalMatrix: { value: new THREE.Matrix3() }, uTime: { value: 0 }, uSoft: { value: 0 },
       uMark: { value: new THREE.Vector3() }, uMarkColor: { value: new THREE.Color() }, uMarkOn: { value: 0 },
     },
   });
@@ -108,54 +108,18 @@ async function build(): Promise<BodyModel> {
 const slot = (m: Muscle) => m.id + (m.side === 'd' ? 128 : 0);
 const srgb = new THREE.Color();
 
-export type Paint = { spots: Map<SpotKey, { color: string; strength: number }>; hover: SpotKey | null; layer: 'musculos' | 'articulacoes'; layerOf: (r: RegionKey) => 'musculos' | 'articulacoes' };
+export type Paint = { spots: Map<SpotKey, { color: string; strength: number }>; hover: SpotKey | null };
 
-/** Escreve cor de dor, destaque e camada de cada músculo numa textura de 256×2. */
+/** Escreve cor de dor e destaque de cada músculo numa textura de 256×2. */
 export function paint(model: BodyModel, p: Paint) {
   model.state.fill(0);
   for (const m of model.muscles) {
-    const i = slot(m) * 4, j = i + 1024, s = m.spot ? p.spots.get(m.spot) : undefined;
+    const i = slot(m) * 4, s = m.spot ? p.spots.get(m.spot) : undefined;
     if (s) {
       srgb.set(s.color); // já em cor linear
       model.state.set([srgb.r * 255, srgb.g * 255, srgb.b * 255, s.strength * 255], i);
     }
-    const dim = p.layer === 'articulacoes' && !s && (!m.region || p.layerOf(m.region) !== 'articulacoes');
-    const joint = p.layer === 'articulacoes' && !!m.region && p.layerOf(m.region) === 'articulacoes';
-    model.state[j] = m.spot && m.spot === p.hover ? 255 : joint ? 70 : 0;
-    model.state[j + 1] = dim ? 255 : 0;
+    model.state[i + 1024] = m.spot && m.spot === p.hover ? 255 : 0;
   }
   model.stateTex.needsUpdate = true;
-}
-
-let thumbs: Partial<Record<RegionKey, string>> | null = null;
-/** Miniaturas da lista, tiradas do próprio modelo uma vez só. */
-export function renderThumbs(gl: THREE.WebGLRenderer, model: BodyModel, regions: { key: RegionKey; yaw: number; midline: boolean }[], size = 96): Partial<Record<RegionKey, string>> {
-  if (thumbs) return thumbs;
-  const out: Partial<Record<RegionKey, string>> = {};
-  const scene = new THREE.Scene(), g = new THREE.Group();
-  g.add(new THREE.Mesh(model.geometry, model.material)); scene.add(g);
-  const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, .1, 10), rt = new THREE.WebGLRenderTarget(size, size, { samples: 4 });
-  const px = new Uint8Array(size * size * 4), cv = document.createElement('canvas'); cv.width = cv.height = size;
-  const ctx = cv.getContext('2d')!, img = ctx.createImageData(size, size);
-  const old = gl.getRenderTarget(), oldClear = gl.getClearColor(new THREE.Color()), oldAlpha = gl.getClearAlpha();
-  const box = new THREE.Box3(), c = new THREE.Vector3(), s = new THREE.Vector3();
-  const lut = Uint8ClampedArray.from({ length: 256 }, (_, i) => { const x = i / 255; return 255 * (x <= .0031308 ? 12.92 * x : 1.055 * x ** (1 / 2.4) - .055); });
-  model.material.uniforms.uThumb.value = 1; model.material.uniforms.uMarkOn.value = 0;
-  gl.setClearColor(new THREE.Color(.0012, .008, .018), 1);
-  for (const r of regions) {
-    model.state.fill(0);
-    for (const m of model.muscles) { const on = m.region === r.key; model.state[slot(m) * 4 + 1024] = on ? 230 : 0; model.state[slot(m) * 4 + 1025] = on ? 0 : 150; }
-    model.stateTex.needsUpdate = true;
-    g.rotation.y = -THREE.MathUtils.degToRad(r.yaw); g.updateMatrixWorld(true);
-    box.copy(model.boxOf(spotKey(r.key, 'e'))); if (r.midline || ['peitoral', 'trapezio', 'dorsal', 'gluteo'].includes(r.key)) box.union(model.boxOf(spotKey(r.key, 'd')));
-    box.applyMatrix4(g.matrixWorld); box.getCenter(c); box.getSize(s);
-    const h = Math.max(s.x, s.y, .16) * .60;
-    cam.left = cam.bottom = -h; cam.right = cam.top = h; cam.position.set(c.x, c.y, 4); cam.lookAt(c.x, c.y, 0); cam.updateProjectionMatrix(); cam.updateMatrixWorld(true);
-    model.material.uniforms.uNormalMatrix.value.getNormalMatrix(g.matrixWorld);
-    gl.setRenderTarget(rt); gl.clear(); gl.render(scene, cam); gl.readRenderTargetPixels(rt, 0, 0, size, size, px);
-    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) { const i = (y * size + x) * 4, j = ((size - 1 - y) * size + x) * 4; for (let k = 0; k < 3; k++) img.data[i + k] = lut[px[j + k]]; img.data[i + 3] = 255; }
-    ctx.putImageData(img, 0, 0); out[r.key] = cv.toDataURL('image/webp', .85);
-  }
-  gl.setRenderTarget(old); gl.setClearColor(oldClear, oldAlpha); rt.dispose(); model.material.uniforms.uThumb.value = 0;
-  return (thumbs = out);
 }

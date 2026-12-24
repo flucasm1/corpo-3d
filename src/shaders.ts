@@ -1,5 +1,5 @@
 /**
- * Holograma em GLSL. Tudo aqui é cor linear: o que passa de 1.0 é o que o bloom acende.
+ * Corpo em GLSL. Tudo aqui é cor linear; a conversão para a tela vem na última passada.
  * Mapas: tNormal = normal do músculo original no espaço do corpo; tDetail = R linha entre músculos,
  * G fibras, B relevo; tId = número do músculo. O lado direito do corpo é o espelho (vSide = -1).
  */
@@ -16,7 +16,7 @@ void main(){
 export const bodyFragment = /* glsl */ `
 precision highp float;
 uniform sampler2D tNormal, tDetail, tId, tState;
-uniform mat3 uNormalMatrix; uniform float uTime, uThumb, uSoft;
+uniform mat3 uNormalMatrix; uniform float uTime, uSoft;
 uniform vec3 uMark; uniform vec3 uMarkColor; uniform float uMarkOn;
 varying vec2 vUv; varying vec3 vPos; varying vec3 vN; varying vec3 vView; varying float vSide;
 
@@ -27,7 +27,7 @@ void main(){
   vec3 N = normalize(uNormalMatrix * o), G = normalize(vN), V = normalize(vView);
   float nv = clamp(dot(N, V), 0., 1.), gv = clamp(dot(G, V), 0., 1.);
 
-  // Estado do músculo: cor da dor (rgb) + força (a); segunda linha: destaque (r) e apagado (g).
+  // Estado do músculo: cor da dor (rgb) + força (a); segunda linha: destaque (r).
   float id = floor(texture2D(tId, vUv).r * 255. + .5) + (vSide < 0. ? 128. : 0.);
   vec4 pain = texture2D(tState, vec2((id + .5) / 256., .25));
   vec4 st = texture2D(tState, vec2((id + .5) / 256., .75));
@@ -44,29 +44,28 @@ void main(){
   // Modo leve (uSoft): contorno mais largo e menos intenso; mais fino que um ponto da tela, ele sairia pontilhado.
   float rim = pow(1. - gv, 2.1), edge = mix(pow(1. - gv, 5.5), .34 * pow(1. - gv, 2.4), uSoft), mrim = pow(1. - nv, 2.6);
 
-  vec3 deep = vec3(.0008, .0075, .021), mid = vec3(.0045, .195, .46), cyan = vec3(.065, .72, 1.);
-  vec3 blue = mix(deep, mid, body);
-  blue *= .48 + fib * .92;
-  blue += cyan * strand * (.035 + .34 * body);
-  blue += cyan * (halo * .13 + core * (.50 + .40 * body));
-  blue += vec3(.10, .16, .10) * core;
-  blue += vec3(.006, .30, .62) * (rim * .78 + mrim * .16) + cyan * edge * 2.3;
+  // Miolo grafite, linhas claras entre os músculos e contorno no verde do site (#A3E635).
+  vec3 deep = vec3(.006, .009, .016), mid = vec3(.085, .125, .195), steel = vec3(.30, .42, .50), lime = vec3(.366, .791, .036);
+  vec3 calm = mix(deep, mid, body);
+  calm *= .48 + fib * .92;
+  calm += steel * strand * (.035 + .34 * body);
+  calm += steel * (halo * .13 + core * (.50 + .40 * body)) + .05 * core;
+  calm += vec3(.16, .34, .05) * (rim * .78 + mrim * .16) + lime * edge * 2.1;
 
   // Dor: a mesma anatomia, tingida.
   vec3 c = pain.rgb;
-  vec3 hot = c * (.13 + body * .62) * (.62 + fib * .72) + c * strand * .30 + mix(c, vec3(1.), .25) * core * .85
+  vec3 hot = c * (.24 + body * .82) * (.62 + fib * .72) + c * strand * .30 + mix(c, vec3(1.), .25) * core * .85
            + c * (halo * .22 + rim * .55) + mix(c, vec3(1.), .30) * edge * 1.1;
-  vec3 col = mix(blue, hot, pain.a);
+  vec3 col = mix(calm, hot, pain.a);
 
-  // Passar o mouse acende; a camada que não está ativa fica discreta.
-  col += mix(cyan, c, pain.a) * st.r * (.10 + body * .22 + core * .35);
-  col *= 1. - st.g * .72;
+  // Passar o mouse acende.
+  col += mix(lime, c, pain.a) * st.r * (.06 + body * .22 + core * .35);
 
-  // Varredura lenta e quase imperceptível do holograma.
+  // Varredura lenta e quase imperceptível.
   float scan = sin(vPos.y * 900.) * .5 + .5;
   col *= .965 + scan * .035;
   float band = 1. - smoothstep(0., .035, abs(fract(vPos.y * .5 - uTime * .045) - .5) * 2.);
-  col += cyan * band * .035 * (1. - uThumb);
+  col += lime * band * .02;
 
   // Ponto exato do toque.
   if (uMarkOn > .5) {
@@ -77,34 +76,26 @@ void main(){
   }
   col = min(col, vec3(1.)); // sem estourar: é o que deixa o contorno liso no antialiasing
   // O miolo leva um pouco da cor do fundo, como se fosse translúcido; opaco de verdade, o corpo é desenhado uma vez só.
-  gl_FragColor = vec4(mix(vec3(.0012, .0085, .019), col, mix(.90, 1., clamp(rim + core + pain.a, 0., 1.))), 1.);
+  gl_FragColor = vec4(mix(vec3(.0070, .0135, .0310), col, mix(.90, 1., clamp(rim + core + pain.a, 0., 1.))), 1.);
 }`;
 
 export const floorVertex = /* glsl */ `
 varying vec2 vP; void main(){ vP = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`;
 
-/** Plataforma circular: anéis, traços, quadriculado e o brilho no centro. */
+/** Chão: um anel só, com um brilho leve em volta. */
 export const floorFragment = /* glsl */ `
-precision highp float; varying vec2 vP; uniform float uTime;
-float line(float d, float w){ float a = fwidth(d); return 1. - smoothstep(w, w + a * 1.4, abs(d)); }
+precision highp float; varying vec2 vP;
 void main(){
-  float r = length(vP), a = atan(vP.y, vP.x);
-  vec3 c = vec3(.05, .62, 1.); float g = 0.;
-  g += line(r - .56, .0022) * 1.25; g += line(r - .505, .0012) * .55; g += line(r - .66, .0010) * .30; g += line(r - .33, .0008) * .22;
-  float t = fract(a / 6.2831853 * 72.); g += line(r - .605, .010) * step(.42, t) * step(t, .58) * .42;
-  float arc = smoothstep(.55, 1., cos(a - uTime * .35)); g += line(r - .56, .0040) * arc * 1.4;
-  vec2 q = abs(fract(vP / .115 - .5) - .5) * .115; float gr = max(1. - smoothstep(.0004, .0004 + fwidth(vP.x) * 1.4, q.x), 1. - smoothstep(.0004, .0004 + fwidth(vP.y) * 1.4, q.y));
-  g += gr * .13 * smoothstep(1.7, .25, r);
-  float glow = exp(-r * r * 9.) * .34 + exp(-abs(r - .56) * 26.) * .20 + exp(-r * r * 1.7) * .055;
-  gl_FragColor = vec4(c * (g + glow), 1.);
+  float r = length(vP), a = fwidth(r), ring = 1. - smoothstep(.0028, .0028 + a * 1.4, abs(r - .43));
+  gl_FragColor = vec4(vec3(.366, .791, .036) * (ring * .30 + exp(-abs(r - .43) * 40.) * .02), 1.);
 }`;
 
+/** Fundo: um clarão no centro que termina na cor da página, para o corpo não parecer dentro de uma caixa. */
 export const skyFragment = /* glsl */ `
 precision highp float; varying vec2 vP;
 void main(){
-  float d = length(vP * vec2(.9, .75) - vec2(0., .05));
-  vec3 c = mix(vec3(.0016, .0125, .027), vec3(.0007, .0030, .0085), smoothstep(0., 1.05, d));
-  gl_FragColor = vec4(c, 1.);
+  float d = length(vP * vec2(1., .92) - vec2(0., .08));
+  gl_FragColor = vec4(mix(vec3(.0109, .0222, .0513), vec3(.0033, .0060, .0144), smoothstep(0., .96, d)), 1.);
 }`;
 export const skyVertex = /* glsl */ `varying vec2 vP; void main(){ vP = position.xy; gl_Position = vec4(position.xy, 1., 1.); }`;
 
