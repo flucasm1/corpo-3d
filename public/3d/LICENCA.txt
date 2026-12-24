@@ -1,4 +1,4 @@
-MODELO ANATOMICO 3D (corpo.glb, normal.webp, detalhe.webp, id.png)
+MODELO ANATOMICO 3D (corpo.glb, ossos.glb, normal.webp, detalhe.webp, id.png)
 
 Estes arquivos sao uma adaptacao de:
 - Z-Anatomy, CC BY-SA 4.0. https://github.com/Z-Anatomy/Models-of-human-anatomy
@@ -6,7 +6,8 @@ Estes arquivos sao uma adaptacao de:
 
 O que foi alterado: selecao dos musculos superficiais, uniao com a pele, ajuste de volumes,
 espelhamento, simplificacao das malhas, separacao por musculo e lado, conversao para GLB e
-geracao dos mapas de relevo e de fibras a partir do proprio modelo.
+geracao dos mapas de relevo e de fibras a partir do proprio modelo. No esqueleto (ossos.glb):
+selecao dos ossos, simplificacao, nomes em portugues e ajuste da posicao de bracos e pernas.
 
 Licenca destes arquivos adaptados: Creative Commons Atribuicao-CompartilhaIgual 4.0 Internacional
 (CC BY-SA 4.0). https://creativecommons.org/licenses/by-sa/4.0/deed.pt-br

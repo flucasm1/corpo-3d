@@ -3,6 +3,16 @@
  * Mapas: tNormal = normal do músculo original no espaço do corpo; tDetail = R linha entre músculos,
  * G fibras, B relevo; tId = número do músculo. O lado direito do corpo é o espelho (vSide = -1).
  */
+/** Ponto exato do toque: igual na pele e no osso. */
+const markHead = /* glsl */ `uniform vec3 uMark; uniform vec3 uMarkColor; uniform float uMarkOn;`;
+const markDot = /* glsl */ `
+  if (uMarkOn > .5) {
+    float r = distance(vPos, uMark);
+    float ring = smoothstep(.0028, .0008, abs(r - .0135)), dot_ = smoothstep(.0068, .0042, r), gl = exp(-r * r * 2600.);
+    col += uMarkColor * gl * .8 + (mix(uMarkColor, vec3(1.), .55)) * ring * 1.5;
+    col = mix(col, vec3(1., .97, .92), dot_);
+  }`;
+
 export const bodyVertex = /* glsl */ `
 attribute float aSide;
 varying vec2 vUv; varying vec3 vPos; varying vec3 vN; varying vec3 vView; varying float vSide;
@@ -17,7 +27,7 @@ export const bodyFragment = /* glsl */ `
 precision highp float;
 uniform sampler2D tNormal, tDetail, tId, tState;
 uniform mat3 uNormalMatrix; uniform float uTime, uSoft;
-uniform vec3 uMark; uniform vec3 uMarkColor; uniform float uMarkOn;
+${markHead}
 varying vec2 vUv; varying vec3 vPos; varying vec3 vN; varying vec3 vView; varying float vSide;
 
 void main(){
@@ -67,16 +77,48 @@ void main(){
   float band = 1. - smoothstep(0., .035, abs(fract(vPos.y * .5 - uTime * .045) - .5) * 2.);
   col += lime * band * .02;
 
-  // Ponto exato do toque.
-  if (uMarkOn > .5) {
-    float r = distance(vPos, uMark);
-    float ring = smoothstep(.0028, .0008, abs(r - .0135)), dot_ = smoothstep(.0068, .0042, r), gl = exp(-r * r * 2600.);
-    col += uMarkColor * gl * .8 + (mix(uMarkColor, vec3(1.), .55)) * ring * 1.5;
-    col = mix(col, vec3(1., .97, .92), dot_);
-  }
+  ${markDot}
   col = min(col, vec3(1.)); // sem estourar: é o que deixa o contorno liso no antialiasing
   // O miolo leva um pouco da cor do fundo, como se fosse translúcido; opaco de verdade, o corpo é desenhado uma vez só.
   gl_FragColor = vec4(mix(vec3(.0070, .0135, .0310), col, mix(.90, 1., clamp(rim + core + pain.a, 0., 1.))), 1.);
+}`;
+
+/** Esqueleto: osso claro, com o verde do site só na beirada. aSlot = lugar da região na textura de cores. */
+export const boneVertex = /* glsl */ `
+attribute float aSlot;
+varying vec3 vPos; varying vec3 vN; varying vec3 vView; varying float vSlot;
+void main(){
+  vPos = position; vSlot = aSlot; vN = normalize(normalMatrix * normal);
+  vec4 mv = modelViewMatrix * vec4(position, 1.);
+  vView = -mv.xyz; gl_Position = projectionMatrix * mv;
+}`;
+
+export const boneFragment = /* glsl */ `
+precision highp float;
+uniform sampler2D tState; ${markHead}
+varying vec3 vPos; varying vec3 vN; varying vec3 vView; varying float vSlot;
+void main(){
+  vec3 N = normalize(vN), V = normalize(vView);
+  float nv = clamp(dot(N, V), 0., 1.), x = (floor(vSlot + .5) + .5) / 64.;
+  vec4 pain = texture2D(tState, vec2(x, .25)); float over = texture2D(tState, vec2(x, .75)).r;
+  float key = pow(clamp(dot(N, normalize(vec3(-.3, .7, .7))) * .5 + .5, 0., 1.), 2.2), rim = pow(1. - nv, 2.4), edge = pow(1. - nv, 5.);
+  vec3 lime = vec3(.366, .791, .036), bone = vec3(.60, .65, .66), c = pain.rgb;
+  vec3 calm = bone * (.02 + key * .95) * (.22 + nv * .78) + lime * (rim * .16 + edge * .5);
+  vec3 hot = c * (.22 + key * .85) + mix(c, vec3(1.), .3) * edge * .7;
+  vec3 col = mix(calm, hot, pain.a) + mix(lime, c, pain.a) * over * (.10 + key * .30);
+  ${markDot}
+  gl_FragColor = vec4(min(col, vec3(1.)), 1.);
+}`;
+
+/** Com o esqueleto à vista, o corpo vira só o contorno. */
+export const ghostVertex = /* glsl */ `
+varying vec3 vN; varying vec3 vView;
+void main(){ vN = normalize(normalMatrix * normal); vec4 mv = modelViewMatrix * vec4(position, 1.); vView = -mv.xyz; gl_Position = projectionMatrix * mv; }`;
+export const ghostFragment = /* glsl */ `
+precision highp float; uniform float uSoft; varying vec3 vN; varying vec3 vView;
+void main(){
+  float a = 1. - clamp(dot(normalize(vN), normalize(vView)), 0., 1.);
+  gl_FragColor = vec4(vec3(.366, .791, .036) * (mix(pow(a, 5.) * .62, pow(a, 2.4) * .16, uSoft) + a * a * .05) + vec3(.007, .012, .018), 1.);
 }`;
 
 export const floorVertex = /* glsl */ `

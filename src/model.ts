@@ -2,20 +2,46 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { isRegion, spotKey, type RegionKey, type Side, type SpotKey } from './regions';
-import { bodyFragment, bodyVertex } from './shaders';
+import { bodyFragment, bodyVertex, ghostFragment, ghostVertex } from './shaders';
 
-/** Um músculo do modelo Z-Anatomy, com a sua identidade preservada. */
-export type Muscle = { id: number; name: string; region: RegionKey | null; side: Side; spot: SpotKey | null; start: number; end: number; box: THREE.Box3 };
+/** Um músculo ou osso do modelo Z-Anatomy, com a sua identidade preservada. `start` e `end` contam triângulos. */
+export type Part = { name: string; region: RegionKey | null; side: Side; spot: SpotKey | null; start: number; end: number; box: THREE.Box3 };
+export type Hit = { part: Part; point: THREE.Vector3; distance: number };
+export type Muscle = Part & { id: number };
 export type BodyModel = {
   geometry: THREE.BufferGeometry;
   muscles: Muscle[];
   material: THREE.ShaderMaterial;
+  /** Só o contorno, para o esqueleto aparecer dentro. */
+  ghost: THREE.ShaderMaterial;
   state: Uint8Array;
   stateTex: THREE.DataTexture;
   /** Primeiro músculo atingido pelo raio, já no espaço do corpo. */
-  pick: (ray: THREE.Ray) => { muscle: Muscle; point: THREE.Vector3 } | null;
+  pick: (ray: THREE.Ray) => Hit | null;
   boxOf: (spot: SpotKey) => THREE.Box3;
 };
+
+/** Ponto exato do toque, desenhado por cima da pele ou do osso. */
+export const markUniforms = () => ({ uMark: { value: new THREE.Vector3() }, uMarkColor: { value: new THREE.Color() }, uMarkOn: { value: 0 } });
+
+/** Descarta pela caixa de cada parte antes de testar triângulos: são poucos, em vez dos quase 100 mil. */
+export function pickPart(parts: Part[], pos: Float32Array, index: Uint32Array, ray: THREE.Ray): Hit | null {
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), q = new THREE.Vector3();
+  let best: Hit | null = null;
+  for (const m of parts) {
+    if (!ray.intersectsBox(m.box)) continue;
+    for (let i = m.start * 3; i < m.end * 3; i += 3) {
+      if (!ray.intersectTriangle(a.fromArray(pos, index[i] * 3), b.fromArray(pos, index[i + 1] * 3), c.fromArray(pos, index[i + 2] * 3), true, q)) continue;
+      const distance = q.distanceTo(ray.origin); if (!best || distance < best.distance) best = { part: m, point: q.clone(), distance };
+    }
+  }
+  return best;
+}
+export function boxOfParts(parts: Part[], spot: SpotKey): THREE.Box3 {
+  const box = new THREE.Box3();
+  for (const m of parts) if (m.spot === spot) box.union(m.box);
+  return box;
+}
 
 const BASE = '/3d/';
 let cache: Promise<BodyModel> | null = null;
@@ -78,30 +104,15 @@ async function build(): Promise<BodyModel> {
     uniforms: {
       tNormal: { value: tNormal }, tDetail: { value: tDetail }, tId: { value: tId }, tState: { value: stateTex },
       uNormalMatrix: { value: new THREE.Matrix3() }, uTime: { value: 0 }, uSoft: { value: 0 },
-      uMark: { value: new THREE.Vector3() }, uMarkColor: { value: new THREE.Color() }, uMarkOn: { value: 0 },
+      ...markUniforms(),
     },
   });
 
   return {
     geometry, muscles, material, state, stateTex,
-    // Descarta pela caixa de cada músculo antes de testar triângulos: são poucos, em vez dos 92 mil.
-    pick(ray) {
-      const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), q = new THREE.Vector3();
-      let best: { muscle: Muscle; point: THREE.Vector3 } | null = null, near = Infinity;
-      for (const m of muscles) {
-        if (!ray.intersectsBox(m.box)) continue;
-        for (let i = m.start * 3; i < m.end * 3; i += 3) {
-          if (!ray.intersectTriangle(a.fromArray(pos, index[i] * 3), b.fromArray(pos, index[i + 1] * 3), c.fromArray(pos, index[i + 2] * 3), true, q)) continue;
-          const d = q.distanceToSquared(ray.origin); if (d < near) { near = d; best = { muscle: m, point: q.clone() }; }
-        }
-      }
-      return best;
-    },
-    boxOf(spot) {
-      const box = new THREE.Box3();
-      for (const m of muscles) if (m.spot === spot) box.union(m.box);
-      return box;
-    },
+    ghost: new THREE.ShaderMaterial({ vertexShader: ghostVertex, fragmentShader: ghostFragment, uniforms: { uSoft: { value: 0 } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }),
+    pick: (ray) => pickPart(muscles, pos, index, ray),
+    boxOf: (spot) => boxOfParts(muscles, spot),
   };
 }
 

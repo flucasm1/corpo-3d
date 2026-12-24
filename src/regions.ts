@@ -10,6 +10,7 @@ type Region = {
   yaw: number;
 };
 
+/** Músculos e articulações. */
 export const REGIONS = {
   trapezio: { name: 'Trapézio', yaw: 180 },
   pescoco: { name: 'Pescoço', midline: true, yaw: 20 },
@@ -42,15 +43,48 @@ export const REGIONS = {
   planta: { name: 'Planta do pé', limb: 'Perna', yaw: 40 },
 } satisfies Record<string, Region>;
 
-export type RegionKey = keyof typeof REGIONS;
-export const regionOf = (key: RegionKey): Region => REGIONS[key];
-export const isRegion = (key: string): key is RegionKey => Object.hasOwn(REGIONS, key);
+/** Esqueleto, começando pelo que mais importa para quem corre. */
+export const BONES = {
+  'osso-tibia': { name: 'Tíbia', limb: 'Perna', yaw: 15 },
+  'osso-fibula': { name: 'Fíbula', limb: 'Perna', yaw: 70 },
+  'osso-patela': { name: 'Patela', limb: 'Perna', yaw: 5 },
+  'osso-femur': { name: 'Fêmur', limb: 'Perna', yaw: 10 },
+  'osso-quadril': { name: 'Bacia', yaw: 20 },
+  'osso-talus': { name: 'Tálus', limb: 'Perna', yaw: 40 },
+  'osso-calcaneo': { name: 'Calcâneo', limb: 'Perna', yaw: 130 },
+  'osso-tarso': { name: 'Meio do pé', limb: 'Perna', yaw: 30 },
+  'osso-metatarso': { name: 'Metatarso', limb: 'Perna', yaw: 25 },
+  'osso-dedospe': { name: 'Dedos do pé', limb: 'Perna', yaw: 15 },
+  'osso-sacro': { name: 'Sacro e cóccix', midline: true, yaw: 180 },
+  'osso-lombar': { name: 'Coluna lombar', midline: true, yaw: 180 },
+  'osso-toracica': { name: 'Coluna torácica', midline: true, yaw: 180 },
+  'osso-cervical': { name: 'Coluna cervical', midline: true, yaw: 180 },
+  'osso-costelas': { name: 'Costelas', yaw: 30 },
+  'osso-esterno': { name: 'Esterno', midline: true, yaw: 0 },
+  'osso-clavicula': { name: 'Clavícula', yaw: 5 },
+  'osso-escapula': { name: 'Escápula', yaw: 165 },
+  'osso-umero': { name: 'Úmero', limb: 'Braço', yaw: 20 },
+  'osso-radio': { name: 'Rádio', limb: 'Braço', yaw: 20 },
+  'osso-ulna': { name: 'Ulna', limb: 'Braço', yaw: 160 },
+  'osso-punho': { name: 'Punho', limb: 'Braço', yaw: 10 },
+  'osso-mao': { name: 'Mão', limb: 'Braço', yaw: 10 },
+  'osso-cranio': { name: 'Crânio e face', midline: true, yaw: 20 },
+} satisfies Record<`osso-${string}`, Region>;
 
-/** Chave de uma marcação: região + lado ("quadriceps_e") ou só a região no meio do corpo ("lombar"). */
+/** O corpo tem duas camadas para marcar: músculo ou osso. */
+export type Layer = 'musculo' | 'osso';
+export type RegionKey = keyof typeof REGIONS | keyof typeof BONES;
+const ALL: Record<RegionKey, Region> = { ...REGIONS, ...BONES };
+export const regionOf = (key: RegionKey): Region => ALL[key];
+export const isRegion = (key: string): key is RegionKey => Object.hasOwn(ALL, key);
+export const regionsOf = (layer: Layer) => Object.keys(layer === 'osso' ? BONES : REGIONS) as RegionKey[];
+export const layerOf = (spot: string): Layer => (spot.startsWith('osso-') ? 'osso' : 'musculo');
+
+/** Chave de uma marcação: região + lado ("quadriceps_e", "osso-tibia_d") ou só a região no meio do corpo ("lombar"). */
 export type SpotKey = string;
 export const spotKey = (region: RegionKey, side: Side): SpotKey => (regionOf(region).midline ? region : `${region}_${side}`);
 export function parseSpot(spot: SpotKey): { region: RegionKey; side: Side | null } | null {
-  const m = /^([a-z]+)(?:_([ed]))?$/.exec(spot);
+  const m = /^((?:osso-)?[a-z]+)(?:_([ed]))?$/.exec(spot);
   if (!m || !isRegion(m[1])) return null;
   const mid = !!regionOf(m[1]).midline;
   if (mid !== !m[2]) return null;

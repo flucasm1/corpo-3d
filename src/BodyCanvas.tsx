@@ -7,8 +7,9 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
-import { REGIONS, regionOf, parseSpot, type SpotKey } from './regions';
-import { loadBody, paint, type BodyModel } from './model';
+import { layerOf, regionOf, parseSpot, type Layer, type SpotKey } from './regions';
+import { loadBones, type BoneModel } from './bones';
+import { loadBody, paint, type BodyModel, type Hit } from './model';
 import { floorFragment, floorVertex, skyFragment, skyVertex, softOutput } from './shaders';
 
 export type Pick = { spot: SpotKey; muscle: string; point: [number, number, number] };
@@ -25,6 +26,8 @@ export type BodyProps = {
   /** Cor da dor por região marcada. */
   spots: { spot: SpotKey; color: string; active: boolean }[];
   mark: { point: [number, number, number]; color: string } | null;
+  /** Em 'osso', o corpo vira só o contorno e o esqueleto aparece dentro. */
+  layer?: Layer;
   spinning?: boolean;
   /** Roda do mouse dá zoom (padrão). Desligue em páginas longas, para a roda rolar a página. */
   wheel?: boolean;
@@ -57,7 +60,7 @@ function startLevel(gl: THREE.WebGLRenderer) {
 /** Alvo e posição atual da câmera; muda fora do React para não redesenhar a página a cada quadro. */
 type Rig = { yaw: number; yawT: number; zoom: number; zoomT: number; x: number; xT: number; y: number; yT: number; vel: number; held: boolean; spin: boolean };
 
-function Scene({ model, props, rig, hover }: { model: BodyModel; props: BodyProps; rig: Rig; hover: React.RefObject<THREE.Mesh | null> }) {
+function Scene({ model, bones, props, rig, hover }: { model: BodyModel; bones: BoneModel | null; props: BodyProps; rig: Rig; hover: React.RefObject<THREE.Mesh | null> }) {
   const { gl, scene, camera, size, invalidate, viewport } = useThree();
   const turn = useRef<THREE.Group>(null), view = useRef<View | undefined>(undefined);
   const live = useRef(props); live.current = props;
@@ -121,7 +124,7 @@ function Scene({ model, props, rig, hover }: { model: BodyModel; props: BodyProp
     if (moving) { clearTimeout(p.rest); p.rest = 0; p.sharp = quality.level === 0; }
     else if (!p.sharp && !p.rest) p.rest = window.setTimeout(() => { p.rest = 0; p.sharp = !rig.held; s.invalidate(); }, 200);
     p.moving = moving;
-    const level = p.sharp ? 0 : quality.level; model.material.uniforms.uSoft.value = LEVELS[level].samples ? 0 : 1;
+    const level = p.sharp ? 0 : quality.level; model.material.uniforms.uSoft.value = model.ghost.uniforms.uSoft.value = LEVELS[level].samples ? 0 : 1;
     fx.at(level).render(dt);
     if (moving) s.invalidate();
   }, 1);
@@ -137,14 +140,15 @@ function Scene({ model, props, rig, hover }: { model: BodyModel; props: BodyProp
         <shaderMaterial vertexShader={floorVertex} fragmentShader={floorFragment} transparent blending={THREE.AdditiveBlending} depthWrite={false} />
       </mesh>
       <group ref={turn}>
-        <mesh ref={hover} geometry={model.geometry} material={model.material} />
+        {props.layer === 'osso' && bones && <mesh geometry={bones.geometry} material={bones.material} />}
+        <mesh ref={hover} geometry={model.geometry} material={props.layer === 'osso' ? model.ghost : model.material} renderOrder={props.layer === 'osso' ? 5 : 0} />
       </group>
     </>
   );
 }
 
 export const BodyCanvas = forwardRef<BodyHandle, BodyProps>(function BodyCanvas(props, ref) {
-  const [model, setModel] = useState<BodyModel | null>(null);
+  const [model, setModel] = useState<BodyModel | null>(null), [bones, setBones] = useState<BoneModel | null>(null), [noBones, setNoBones] = useState(false);
   const [tip, setTip] = useState<{ x: number; y: number; title: string; sub: string } | null>(null);
   const [over, setOver] = useState<SpotKey | null>(null);
   const [dpr, setDpr] = useState<number | [number, number]>(() => quality.dpr || [1.5, 2]);
@@ -155,17 +159,28 @@ export const BodyCanvas = forwardRef<BodyHandle, BodyProps>(function BodyCanvas(
 
   useEffect(() => { let on = true; loadBody().then((m) => { if (on) setModel(m); }).catch(() => { if (on) live.current.onError(); }); return () => { on = false; }; }, []);
 
+  // Esqueleto: baixado na primeira vez que a camada aparece; se falhar, tenta de novo ao voltar para ela.
+  const { spots, mark, spinning = false, layer = 'musculo' } = props;
+  useEffect(() => {
+    if (layer !== 'osso' || bones) return;
+    let on = true; setNoBones(false);
+    loadBones().then((m) => { if (on) setBones(m); }).catch(() => { if (on) setNoBones(true); });
+    return () => { on = false; };
+  }, [layer, bones]);
+
   // Cor da dor e destaque.
-  const { spots, mark, spinning = false } = props;
   const look = JSON.stringify([spots, mark]); // só repinta quando o conteúdo muda, não a cada redesenho da página
   useEffect(() => {
     if (!model) return;
-    paint(model, { spots: new Map(spots.map((s) => [s.spot, { color: s.color, strength: s.active ? 1 : .93 }])), hover: over });
-    const u = model.material.uniforms; u.uMarkOn.value = mark ? 1 : 0;
-    if (mark) { u.uMark.value.set(...mark.point); u.uMarkColor.value.set(mark.color); }
+    const look = { spots: new Map(spots.map((s) => [s.spot, { color: s.color, strength: s.active ? 1 : .93 }])), hover: over };
+    paint(model, look); bones?.paint(look);
+    for (const m of [model, bones]) if (m) {
+      const u = m.material.uniforms; u.uMarkOn.value = mark ? 1 : 0;
+      if (mark) { u.uMark.value.set(...mark.point); u.uMarkColor.value.set(mark.color); }
+    }
     go();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [model, look, over]);
+  }, [model, bones, look, over]);
   // Direto no rig: pelas props da cena o aviso pode chegar depois do quadro, e em aparelho lento o giro nem começava.
   useEffect(() => { rig.spin = spinning; if (spinning) go(); }, [spinning, rig]);
 
@@ -174,26 +189,43 @@ export const BodyCanvas = forwardRef<BodyHandle, BodyProps>(function BodyCanvas(
   const touch = () => { if (box.current) box.current.style.touchAction = rig.zoomT > 1.02 ? 'none' : 'pan-y'; };
   const face = (deg: number) => { rig.vel = 0; rig.yawT += ((((deg - rig.yawT) % 360) + 540) % 360) - 180; go(); };
   const zoomBy = (f: number) => { rig.zoomT = clamp(rig.zoomT * f, MIN, MAX); if (rig.zoomT < 1.02) { rig.zoomT = 1; rig.xT = 0; rig.yT = .865; } limit(); touch(); go(); };
+  // Pedido que chegou antes do esqueleto: a câmera vai para lá assim que ele abre.
+  const later = useRef<Parameters<BodyHandle['focus']> | null>(null);
+  const focus: BodyHandle['focus'] = (spot, deg) => {
+    const p = parseSpot(spot), m = layerOf(spot) === 'osso' ? bones : model; later.current = null;
+    if (!p) return; if (!m) { later.current = [spot, deg]; return; }
+    const yaw = deg === 'atual' ? rig.yawT : deg ?? regionOf(p.region).yaw * (p.side === 'd' ? -1 : 1), b = m.boxOf(spot).clone(), c = new THREE.Vector3(), s = new THREE.Vector3();
+    b.applyMatrix4(new THREE.Matrix4().makeRotationY(-THREE.MathUtils.degToRad(yaw))); b.getCenter(c); b.getSize(s);
+    // Num quadro baixo, como o da última etapa no celular, chega mais perto para a região não virar um pontinho. Osso pequeno também pede mais zoom.
+    rig.zoomT = clamp(.62 / Math.max(s.y, s.x, .1), 1, clamp(900 / (box.current?.clientHeight || 1), m === bones ? 3 : 2, MAX)); rig.xT = c.x * (rig.zoomT > 1.4 ? .8 : 0); rig.yT = c.y; limit(); touch(); face(yaw);
+  };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { if (bones && later.current) focus(...later.current); }, [bones]);
   useImperativeHandle(ref, () => ({
-    face,
-    center: (keep) => { rig.zoomT = 1; rig.xT = 0; rig.yT = .865; touch(); if (keep) go(); else face(0); },
-    focus: (spot, deg) => {
-      const p = parseSpot(spot); if (!p || !model) return;
-      const yaw = deg === 'atual' ? rig.yawT : deg ?? regionOf(p.region).yaw * (p.side === 'd' ? -1 : 1), b = model.boxOf(spot).clone(), c = new THREE.Vector3(), s = new THREE.Vector3();
-      b.applyMatrix4(new THREE.Matrix4().makeRotationY(-THREE.MathUtils.degToRad(yaw))); b.getCenter(c); b.getSize(s);
-      // Num quadro baixo, como o da última etapa no celular, chega mais perto para a região não virar um pontinho.
-      rig.zoomT = clamp(.62 / Math.max(s.y, s.x, .1), 1, clamp(900 / (box.current?.clientHeight || 1), 2, MAX)); rig.xT = c.x * (rig.zoomT > 1.4 ? .8 : 0); rig.yT = c.y; limit(); touch(); face(yaw);
-    },
+    face, focus,
+    center: (keep) => { later.current = null; rig.zoomT = 1; rig.xT = 0; rig.yT = .865; touch(); if (keep) go(); else face(0); },
   }));
 
   // ---- toque e mouse: arrastar gira, clique parado seleciona, pinça e roda dão zoom ----
   const ptr = useRef(new Map<number, { x: number; y: number }>()), drag = useRef({ moved: 0, t: 0, x: 0, pinch: 0, touch: false }), wait = useRef(0);
   const ray = useMemo(() => new THREE.Raycaster(), []);
   const hit = (cx: number, cy: number) => {
-    if (!model || !turning.current || !three.current || !box.current) return null;
-    const r = box.current.getBoundingClientRect();
-    ray.setFromCamera(new THREE.Vector2(((cx - r.left) / r.width) * 2 - 1, 1 - ((cy - r.top) / r.height) * 2), three.current.camera);
-    const h = model.pick(ray.ray.applyMatrix4(turning.current.matrixWorld.clone().invert())), m = h?.muscle;
+    const target = live.current.layer === 'osso' ? bones : model;
+    if (!target || !turning.current || !three.current || !box.current) return null;
+    const r = box.current.getBoundingClientRect(), { camera } = three.current, back = turning.current.matrixWorld.clone().invert();
+    const at = (x: number, y: number) => { ray.setFromCamera(new THREE.Vector2(((x - r.left) / r.width) * 2 - 1, 1 - ((y - r.top) / r.height) * 2), camera); return target.pick(ray.ray.applyMatrix4(back)); };
+    let h: Hit | null = null;
+    if (target === model) h = at(cx, cy);
+    else {
+      // Osso é fino e tem vão no meio: procura também em volta do toque. Cada ponto de distância pesa 8 mm de
+      // profundidade, então tocar entre duas costelas pega a costela da frente, e não a coluna lá atrás.
+      let score = Infinity;
+      for (const d of drag.current.touch ? [0, 8, 16, 24] : [0, 6, 12]) for (let i = 0; i < (d ? 8 : 1); i++) {
+        const t = at(cx + d * Math.cos(i * Math.PI / 4), cy + d * Math.sin(i * Math.PI / 4)), s = t ? t.distance + d * .008 : Infinity;
+        if (s < score) { score = s; h = t; }
+      }
+    }
+    const m = h?.part;
     if (!h || !m?.spot || !m.region) return null;
     return { m, spot: m.spot, region: m.region, point: h.point.toArray() as [number, number, number] };
   };
@@ -211,7 +243,7 @@ export const BodyCanvas = forwardRef<BodyHandle, BodyProps>(function BodyCanvas(
       wait.current = requestAnimationFrame(() => {
         wait.current = 0; const h = hit(clientX, clientY), r = box.current?.getBoundingClientRect();
         setOver(h?.spot ?? null);
-        setTip(h && r ? { x: clamp(clientX - r.left, 90, r.width - 90), y: clientY - r.top, title: REGIONS[h.region].name, sub: h.m.name } : null);
+        setTip(h && r ? { x: clamp(clientX - r.left, 90, r.width - 90), y: clientY - r.top, title: regionOf(h.region).name, sub: h.m.name } : null);
       });
       return;
     }
@@ -253,8 +285,11 @@ export const BodyCanvas = forwardRef<BodyHandle, BodyProps>(function BodyCanvas(
             const p = live.current; paint(model, { spots: new Map(p.spots.map((x) => [x.spot, { color: x.color, strength: x.active ? 1 : .93 }])), hover: null });
             live.current.onReady();
           }}>
-          <Scene model={model} props={props} rig={rig} hover={turning} />
+          <Scene model={model} bones={bones} props={props} rig={rig} hover={turning} />
         </Canvas>
+      )}
+      {model && layer === 'osso' && !bones && (
+        <p role={noBones ? 'alert' : 'status'} className="pointer-events-none absolute left-1/2 top-1/2 w-max max-w-[min(280px,86%)] -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-night/90 px-4 py-2.5 text-center text-sm text-slate-200">{noBones ? 'Não deu para abrir o esqueleto.' : 'Carregando o esqueleto…'}</p>
       )}
       {tip && (
         <div className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full rounded-xl border border-slate-600 bg-night/95 px-3 py-1.5 text-center" style={{ left: tip.x, top: tip.y - 14 }}>
