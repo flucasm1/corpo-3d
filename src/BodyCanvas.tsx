@@ -9,7 +9,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { layerOf, regionOf, parseSpot, type Layer, type SpotKey } from './regions';
 import { loadBones, type BoneModel } from './bones';
-import { loadBody, paint, type BodyModel, type Hit } from './model';
+import { loadBody, paint, uAccent, type BodyModel, type Hit } from './model';
 import { floorFragment, floorVertex, skyFragment, skyVertex, softOutput } from './shaders';
 
 export type Pick = { spot: SpotKey; muscle: string; point: [number, number, number] };
@@ -23,9 +23,9 @@ export type BodyHandle = {
   focus: (spot: SpotKey, deg?: number | 'atual') => void;
 };
 export type BodyProps = {
-  /** Cor da dor por região marcada. */
-  spots: { spot: SpotKey; color: string; active: boolean }[];
-  mark: { point: [number, number, number]; color: string } | null;
+  /** Cor da dor por região marcada; sem cor, a de destaque: a variável --color-lime do CSS em volta. */
+  spots: { spot: SpotKey; color: string | null; active: boolean }[];
+  mark: { point: [number, number, number]; color: string | null } | null;
   /** Em 'osso', o corpo vira só o contorno e o esqueleto aparece dentro. */
   layer?: Layer;
   spinning?: boolean;
@@ -40,6 +40,9 @@ export type BodyProps = {
 };
 
 const FOV = 19, MIN = 1, MAX = 5, H = 1.71;
+/** Cor de destaque da página em volta (--color-lime), já aplicada no contorno; sem ela, verde. */
+const takeAccent = (el: Element | null) => { const c = (el && getComputedStyle(el).getPropertyValue('--color-lime').trim()) || '#A3E635'; uAccent.value.set(c); return c; };
+const spotColors = (spots: BodyProps['spots'], accent: string) => new Map(spots.map((s) => [s.spot, { color: s.color ?? accent, strength: s.active ? 1 : .93 }]));
 const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
 
 /**
@@ -137,7 +140,7 @@ function Scene({ model, bones, props, rig, hover }: { model: BodyModel; bones: B
       </mesh>
       <mesh rotation-x={-Math.PI / 2} position-z={-.02} renderOrder={-5}>
         <planeGeometry args={[7, 7]} />
-        <shaderMaterial vertexShader={floorVertex} fragmentShader={floorFragment} transparent blending={THREE.AdditiveBlending} depthWrite={false} />
+        <shaderMaterial vertexShader={floorVertex} fragmentShader={floorFragment} uniforms={{ uAccent }} transparent blending={THREE.AdditiveBlending} depthWrite={false} />
       </mesh>
       <group ref={turn}>
         {props.layer === 'osso' && bones && <mesh geometry={bones.geometry} material={bones.material} />}
@@ -172,11 +175,11 @@ export const BodyCanvas = forwardRef<BodyHandle, BodyProps>(function BodyCanvas(
   const look = JSON.stringify([spots, mark]); // só repinta quando o conteúdo muda, não a cada redesenho da página
   useEffect(() => {
     if (!model) return;
-    const look = { spots: new Map(spots.map((s) => [s.spot, { color: s.color, strength: s.active ? 1 : .93 }])), hover: over };
+    const accent = takeAccent(box.current), look = { spots: spotColors(spots, accent), hover: over };
     paint(model, look); bones?.paint(look);
     for (const m of [model, bones]) if (m) {
       const u = m.material.uniforms; u.uMarkOn.value = mark ? 1 : 0;
-      if (mark) { u.uMark.value.set(...mark.point); u.uMarkColor.value.set(mark.color); }
+      if (mark) { u.uMark.value.set(...mark.point); u.uMarkColor.value.set(mark.color ?? accent); }
     }
     go();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -282,7 +285,7 @@ export const BodyCanvas = forwardRef<BodyHandle, BodyProps>(function BodyCanvas(
           onCreated={(s) => {
             if (quality.dpr) setDpr(quality.dpr);
             three.current = { gl: s.gl, camera: s.camera, invalidate: s.invalidate };
-            const p = live.current; paint(model, { spots: new Map(p.spots.map((x) => [x.spot, { color: x.color, strength: x.active ? 1 : .93 }])), hover: null });
+            paint(model, { spots: spotColors(live.current.spots, takeAccent(box.current)), hover: null });
             live.current.onReady();
           }}>
           <Scene model={model} bones={bones} props={props} rig={rig} hover={turning} />

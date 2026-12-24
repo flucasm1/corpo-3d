@@ -21,6 +21,8 @@ export type BodyModel = {
   boxOf: (spot: SpotKey) => THREE.Box3;
 };
 
+/** Cor de destaque: contorno, chão e realce do mouse. Um valor só, dividido por todos os materiais. */
+export const uAccent = { value: new THREE.Color('#A3E635') };
 /** Ponto exato do toque, desenhado por cima da pele ou do osso. */
 export const markUniforms = () => ({ uMark: { value: new THREE.Vector3() }, uMarkColor: { value: new THREE.Color() }, uMarkOn: { value: 0 } });
 
@@ -103,14 +105,14 @@ async function build(): Promise<BodyModel> {
     vertexShader: bodyVertex, fragmentShader: bodyFragment,
     uniforms: {
       tNormal: { value: tNormal }, tDetail: { value: tDetail }, tId: { value: tId }, tState: { value: stateTex },
-      uNormalMatrix: { value: new THREE.Matrix3() }, uTime: { value: 0 }, uSoft: { value: 0 },
+      uNormalMatrix: { value: new THREE.Matrix3() }, uTime: { value: 0 }, uSoft: { value: 0 }, uAccent,
       ...markUniforms(),
     },
   });
 
   return {
     geometry, muscles, material, state, stateTex,
-    ghost: new THREE.ShaderMaterial({ vertexShader: ghostVertex, fragmentShader: ghostFragment, uniforms: { uSoft: { value: 0 } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }),
+    ghost: new THREE.ShaderMaterial({ vertexShader: ghostVertex, fragmentShader: ghostFragment, uniforms: { uSoft: { value: 0 }, uAccent }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }),
     pick: (ray) => pickPart(muscles, pos, index, ray),
     boxOf: (spot) => boxOfParts(muscles, spot),
   };

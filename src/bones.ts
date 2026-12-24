@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { isRegion, spotKey } from './regions';
-import { boxOfParts, markUniforms, pickPart, type Hit, type Paint, type Part } from './model';
+import { boxOfParts, markUniforms, pickPart, uAccent, type Hit, type Paint, type Part } from './model';
 import { boneFragment, boneVertex } from './shaders';
 
 /** Esqueleto do Z-Anatomy. É outro arquivo, baixado só quando alguém escolhe "Osso". */
@@ -58,7 +58,7 @@ async function build(): Promise<BoneModel> {
   const color = new THREE.Color();
   return {
     geometry,
-    material: new THREE.ShaderMaterial({ vertexShader: boneVertex, fragmentShader: boneFragment, uniforms: { tState: { value: tState }, ...markUniforms() } }),
+    material: new THREE.ShaderMaterial({ vertexShader: boneVertex, fragmentShader: boneFragment, uniforms: { tState: { value: tState }, uAccent, ...markUniforms() } }),
     pick: (ray) => pickPart(parts, pos, index, ray),
     boxOf: (spot) => boxOfParts(parts, spot),
     paint({ spots, hover }) {

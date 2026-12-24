@@ -26,7 +26,7 @@ void main(){
 export const bodyFragment = /* glsl */ `
 precision highp float;
 uniform sampler2D tNormal, tDetail, tId, tState;
-uniform mat3 uNormalMatrix; uniform float uTime, uSoft;
+uniform mat3 uNormalMatrix; uniform vec3 uAccent; uniform float uTime, uSoft;
 ${markHead}
 varying vec2 vUv; varying vec3 vPos; varying vec3 vN; varying vec3 vView; varying float vSide;
 
@@ -54,13 +54,13 @@ void main(){
   // Modo leve (uSoft): contorno mais largo e menos intenso; mais fino que um ponto da tela, ele sairia pontilhado.
   float rim = pow(1. - gv, 2.1), edge = mix(pow(1. - gv, 5.5), .34 * pow(1. - gv, 2.4), uSoft), mrim = pow(1. - nv, 2.6);
 
-  // Miolo grafite, linhas claras entre os músculos e contorno no verde do site (#A3E635).
-  vec3 deep = vec3(.006, .009, .016), mid = vec3(.085, .125, .195), steel = vec3(.30, .42, .50), lime = vec3(.366, .791, .036);
+  // Miolo grafite, linhas claras entre os músculos e contorno na cor de destaque (uAccent).
+  vec3 deep = vec3(.006, .009, .016), mid = vec3(.085, .125, .195), steel = vec3(.30, .42, .50);
   vec3 calm = mix(deep, mid, body);
   calm *= .48 + fib * .92;
   calm += steel * strand * (.035 + .34 * body);
   calm += steel * (halo * .13 + core * (.50 + .40 * body)) + .05 * core;
-  calm += vec3(.16, .34, .05) * (rim * .78 + mrim * .16) + lime * edge * 2.1;
+  calm += (uAccent * .43 + vec3(0., 0., .034)) * (rim * .78 + mrim * .16) + uAccent * edge * 2.1;
 
   // Dor: a mesma anatomia, tingida.
   vec3 c = pain.rgb;
@@ -69,13 +69,13 @@ void main(){
   vec3 col = mix(calm, hot, pain.a);
 
   // Passar o mouse acende.
-  col += mix(lime, c, pain.a) * st.r * (.06 + body * .22 + core * .35);
+  col += mix(uAccent, c, pain.a) * st.r * (.06 + body * .22 + core * .35);
 
   // Varredura lenta e quase imperceptível.
   float scan = sin(vPos.y * 900.) * .5 + .5;
   col *= .965 + scan * .035;
   float band = 1. - smoothstep(0., .035, abs(fract(vPos.y * .5 - uTime * .045) - .5) * 2.);
-  col += lime * band * .02;
+  col += uAccent * band * .02;
 
   ${markDot}
   col = min(col, vec3(1.)); // sem estourar: é o que deixa o contorno liso no antialiasing
@@ -83,7 +83,7 @@ void main(){
   gl_FragColor = vec4(mix(vec3(.0070, .0135, .0310), col, mix(.90, 1., clamp(rim + core + pain.a, 0., 1.))), 1.);
 }`;
 
-/** Esqueleto: osso claro, com o verde do site só na beirada. aSlot = lugar da região na textura de cores. */
+/** Esqueleto: osso claro, com a cor de destaque só na beirada. aSlot = lugar da região na textura de cores. */
 export const boneVertex = /* glsl */ `
 attribute float aSlot;
 varying vec3 vPos; varying vec3 vN; varying vec3 vView; varying float vSlot;
@@ -95,17 +95,17 @@ void main(){
 
 export const boneFragment = /* glsl */ `
 precision highp float;
-uniform sampler2D tState; ${markHead}
+uniform sampler2D tState; uniform vec3 uAccent; ${markHead}
 varying vec3 vPos; varying vec3 vN; varying vec3 vView; varying float vSlot;
 void main(){
   vec3 N = normalize(vN), V = normalize(vView);
   float nv = clamp(dot(N, V), 0., 1.), x = (floor(vSlot + .5) + .5) / 64.;
   vec4 pain = texture2D(tState, vec2(x, .25)); float over = texture2D(tState, vec2(x, .75)).r;
   float key = pow(clamp(dot(N, normalize(vec3(-.3, .7, .7))) * .5 + .5, 0., 1.), 2.2), rim = pow(1. - nv, 2.4), edge = pow(1. - nv, 5.);
-  vec3 lime = vec3(.366, .791, .036), bone = vec3(.60, .65, .66), c = pain.rgb;
-  vec3 calm = bone * (.02 + key * .95) * (.22 + nv * .78) + lime * (rim * .16 + edge * .5);
+  vec3 bone = vec3(.60, .65, .66), c = pain.rgb;
+  vec3 calm = bone * (.02 + key * .95) * (.22 + nv * .78) + uAccent * (rim * .16 + edge * .5);
   vec3 hot = c * (.22 + key * .85) + mix(c, vec3(1.), .3) * edge * .7;
-  vec3 col = mix(calm, hot, pain.a) + mix(lime, c, pain.a) * over * (.10 + key * .30);
+  vec3 col = mix(calm, hot, pain.a) + mix(uAccent, c, pain.a) * over * (.10 + key * .30);
   ${markDot}
   gl_FragColor = vec4(min(col, vec3(1.)), 1.);
 }`;
@@ -115,10 +115,10 @@ export const ghostVertex = /* glsl */ `
 varying vec3 vN; varying vec3 vView;
 void main(){ vN = normalize(normalMatrix * normal); vec4 mv = modelViewMatrix * vec4(position, 1.); vView = -mv.xyz; gl_Position = projectionMatrix * mv; }`;
 export const ghostFragment = /* glsl */ `
-precision highp float; uniform float uSoft; varying vec3 vN; varying vec3 vView;
+precision highp float; uniform vec3 uAccent; uniform float uSoft; varying vec3 vN; varying vec3 vView;
 void main(){
   float a = 1. - clamp(dot(normalize(vN), normalize(vView)), 0., 1.);
-  gl_FragColor = vec4(vec3(.366, .791, .036) * (mix(pow(a, 5.) * .62, pow(a, 2.4) * .16, uSoft) + a * a * .05) + vec3(.007, .012, .018), 1.);
+  gl_FragColor = vec4(uAccent * (mix(pow(a, 5.) * .62, pow(a, 2.4) * .16, uSoft) + a * a * .05) + vec3(.007, .012, .018), 1.);
 }`;
 
 export const floorVertex = /* glsl */ `
@@ -126,10 +126,10 @@ varying vec2 vP; void main(){ vP = position.xy; gl_Position = projectionMatrix *
 
 /** Chão: um anel só, com um brilho leve em volta. */
 export const floorFragment = /* glsl */ `
-precision highp float; varying vec2 vP;
+precision highp float; uniform vec3 uAccent; varying vec2 vP;
 void main(){
   float r = length(vP), a = fwidth(r), ring = 1. - smoothstep(.0028, .0028 + a * 1.4, abs(r - .43));
-  gl_FragColor = vec4(vec3(.366, .791, .036) * (ring * .30 + exp(-abs(r - .43) * 40.) * .02), 1.);
+  gl_FragColor = vec4(uAccent * (ring * .30 + exp(-abs(r - .43) * 40.) * .02), 1.);
 }`;
 
 /** Fundo: um clarão no centro que termina na cor da página, para o corpo não parecer dentro de uma caixa. */
