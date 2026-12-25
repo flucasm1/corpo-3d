@@ -23,7 +23,7 @@ export type BodyHandle = {
   focus: (spot: SpotKey, deg?: number | 'atual') => void;
 };
 export type BodyProps = {
-  /** Cor da dor por região marcada; sem cor, a de destaque: a variável --color-lime do CSS em volta. */
+  /** Cor da dor por região marcada; sem cor, a de destaque: a variável --color-body (ou --color-lime) do CSS em volta. */
   spots: { spot: SpotKey; color: string | null; active: boolean }[];
   mark: { point: [number, number, number]; color: string | null } | null;
   /** Em 'osso', o corpo vira só o contorno e o esqueleto aparece dentro. */
@@ -40,8 +40,8 @@ export type BodyProps = {
 };
 
 const FOV = 19, MIN = 1, MAX = 5, H = 1.71;
-/** Cor de destaque da página em volta (--color-lime), já aplicada no contorno; sem ela, verde. */
-const takeAccent = (el: Element | null) => { const c = (el && getComputedStyle(el).getPropertyValue('--color-lime').trim()) || '#A3E635'; uAccent.value.set(c); return c; };
+/** Cor de destaque da página em volta (--color-body, ou --color-lime), já aplicada no contorno; sem ela, verde. */
+const takeAccent = (el: Element | null) => { const css = el && getComputedStyle(el), c = css?.getPropertyValue('--color-body').trim() || css?.getPropertyValue('--color-lime').trim() || '#A3E635'; uAccent.value.set(c); return c; };
 const spotColors = (spots: BodyProps['spots'], accent: string) => new Map(spots.map((s) => [s.spot, { color: s.color ?? accent, strength: s.active ? 1 : .93 }]));
 const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
 
